@@ -1,5 +1,7 @@
 # F1 Racer
 
+![F1 Racer gameplay](gameplay.gif)
+
 A 3D Formula 1 style racing game that runs in the browser, built in [PlayCanvas](https://playcanvas.com).
 The track, cars, physics, AI and HUD live in one script: [`f1-game.mjs`](f1-game.mjs).
 
