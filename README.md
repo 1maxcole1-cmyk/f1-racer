@@ -33,11 +33,13 @@ The track, cars, physics, AI and HUD live in one script: [`f1-game.mjs`](f1-game
 
 Press **F** during a Monaco race to fly around the city.
 
-- The scanned 3D city is lit by a real sun, with shadows across the streets
+- Close to the track, the scan is swapped for about 200 rebuilt buildings with real windows, balconies, shutters and shopfronts, placed on their real map footprints and matched to the scan's heights and colours
+- The road, pavements, stone banks and 2,000 or so trees and bushes beside the track are rebuilt too
+- Further away, the scanned 3D city is lit by a real sun, with shadows across the streets
 - The sky is calculated from how sunlight scatters in air, with clouds on top
 - The harbour is real-time water that reflects the city
 - Boats that came out melted in the scan are found automatically and swapped for clean yachts
-- About 2,500 city tiles are merged into 24 pieces, which made it several times faster
+- About 2,500 city tiles are merged into about 20 pieces, which made it several times faster
 - Photo-scanned asphalt, clear coat car paint and finer fencing
 
 ## Running it
@@ -51,4 +53,4 @@ The 3D tiles need your own [Cesium ion](https://cesium.com/ion) token in the `G3
 
 The PlayCanvas project started from PlayCanvas's vehicle physics example.
 Map data © OpenStreetMap contributors. 3D city imagery in the clips: Google.
-Asphalt textures: [Poly Haven](https://polyhaven.com/a/asphalt_pit_lane) (CC0).
+Asphalt, stucco, roof tile and paving textures: [Poly Haven](https://polyhaven.com) (CC0).
