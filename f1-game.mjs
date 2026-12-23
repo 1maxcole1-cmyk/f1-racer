@@ -3553,7 +3553,7 @@ frame(game, dt) {
 grade(game,o={}){const fc=o.fog||this.horizon,app=game.app,d=o.den==null?.00016:o.den;app.scene.fog.type=d?pc.FOG_EXP2:pc.FOG_NONE;app.scene.fog.color=new pc.Color(...fc.map(v=>Math.pow(Math.min(1,v),1/2.2)));app.scene.fog.density=d;const w=this.wmat;if(w){w.setParameter('uSun',this.S);w.setParameter('uSunCol',o.sunCol||[6,4.6,3.2]);w.setParameter('uFog',fc.map(v=>Math.min(1,v)));w.setParameter('uDen',d);}
   const cf=game.cameraFrame;if(cf){cf.vignette.intensity=.18;cf.bloom.intensity=o.bloom||.02;cf.grading.contrast=o.con||1.06;cf.grading.saturation=o.sat||1.05;cf.grading.brightness=1;cf.ssao.intensity=.7;cf.ssao.radius=9;cf.ssao.samples=14;cf.update();}
   game.cam.camera.farClip=26000;game.cam.camera.nearClip=.4;},
-looks: {"day":{"el":27,"az":-38,"I":2.5,"col":[1,0.9,0.76],"sky":{"cover":0.5},"den":0.0001,"sunCol":[5,4.2,3.2],"con":1.12,"sat":1.12,"exp":0.92},"golden":{"el":16,"az":-48,"I":2.7,"col":[1,0.83,0.64],"sky":{"cover":0.45,"mie":0.000008},"den":0.0001,"sunCol":[9,5,2.2],"con":1.12,"sat":1.12,"exp":0.9}},
+looks: {"day":{"el":27,"az":-38,"I":2.5,"col":[1,0.9,0.76],"sky":{"cover":0.5},"den":0.0001,"sunCol":[5,4.2,3.2],"con":1.12,"sat":1.12,"exp":0.92},"golden":{"el":16,"az":-48,"I":2.6,"col":[1,0.83,0.64],"sky":{"cover":0.45,"mie":0.000008},"den":0.0001,"sunCol":[9,5,2.2],"con":1.12,"sat":1.12,"exp":0.84}},
 quality(game, mode) { // 'film' for the flyover, 'play' while driving
   const app = game.app, l = app.root.findByName('Light'), L = l.light; let r = app.root.findByName('ReflectSun');
   if (!r) { r = new pc.Entity('ReflectSun'); r.addComponent('light', { type: 'directional', castShadows: false }); app.root.addChild(r); }
@@ -3587,7 +3587,7 @@ env(game, W) {
   const clear = W.tod !== 'night' && W.cond !== 'rain';
   if (clear) { const k = this.looks[W.cond === 'cloud' ? 'day' : 'golden']; this.S = this.dir(k.el, k.az); const key = k.el + '|' + k.az;
     if (this.skyKey !== key) { this.skyCache = this.skyCache || {}; const c = this.skyCache[key]; if (c) Object.assign(game.app.scene, c); else { this.sky(game.app, this.S, 1024, 512, Object.assign({ exp: k.exp }, k.sky)); this.skyCache[key] = { envAtlas: game.app.scene.envAtlas, skybox: game.app.scene.skybox }; } this.skyCache[key].h = this.skyCache[key].h || this.horizon; }
-    Object.assign(game.app.scene, { envAtlas: this.skyCache[key].envAtlas, skybox: this.skyCache[key].skybox, skyboxMip: 0, skyboxIntensity: 1.15, exposure: k.exp }); this.horizon = this.skyCache[key].h;
+    Object.assign(game.app.scene, { envAtlas: this.skyCache[key].envAtlas, skybox: this.skyCache[key].skybox, skyboxMip: 0, skyboxIntensity: 1.25, exposure: k.exp }); this.horizon = this.skyCache[key].h;
     this.sun(game, this.S, k.I, k.col, 420); this.grade(game, { ...k, fog: this.horizon.map(v => v * 0.82) });
   } else { this.S = this.dir(30, -40); const f = W.tod === 'night' ? [0.012, 0.016, 0.03] : [0.32, 0.35, 0.38]; this.grade(game, { fog: f, den: 0.00016, sunCol: W.tod === 'night' ? [0.15, 0.17, 0.22] : [0.2, 0.2, 0.2], con: 1.05, sat: 1.05 }); }
   this.quality(game, this.tour ? 'film' : 'play');
@@ -3685,7 +3685,7 @@ blocks(game) {
   const SH = [[70, 92, 78], [86, 104, 122], [120, 84, 60], [150, 156, 150], [60, 78, 96], [168, 160, 146]], AW = [[150, 40, 36], [40, 78, 66], [36, 58, 92], [206, 190, 160], [60, 60, 64]];
   let nw = 0; // the Casino, found by its real position
   const OD = osmData(td), sc = td._sc || 1, gx = (7.4284 - OD.lon0) * Math.cos(OD.lat0 * Math.PI / 180) * 111320 * sc, gz = -(43.7392 - OD.lat0) * 110540 * sc; let cas = null, cb = 70; for (const B of this.near) { let x = 0, z = 0; for (const p of B.P) { x += p[0]; z += p[1]; } const d = Math.hypot(x / B.P.length - gx, z / B.P.length - gz); if (B.A > 900 && d < cb) { cb = d; cas = B; } }
-  this.near.forEach((B, id) => { const r = mulberry32(id * 7919 + 13), P = B.P; let lo = 1e9, hi = -1e9; for (const p of P) { const h = hf(p[0], p[1]); lo = Math.min(lo, h); hi = Math.max(hi, h); } if (B.up != null) { lo = B.up; hi = Math.min(hi, lo + 2); }
+  this.near.forEach((B, id) => { const r = mulberry32(id * 7919 + 13), P = B.P; let lo = 1e9, hi = -1e9; for (const p of P) { const h = hf(p[0], p[1]); lo = Math.min(lo, h); hi = Math.max(hi, h); } if (B.up != null) { lo = B.up; hi = lo + 0.1; }
     let y1 = B.y1; if (B.ys.length) { B.ys.sort((a, b) => a[0] - b[0]); let T = 0, s = 0; for (const q of B.ys) T += q[1]; for (const q of B.ys) { s += q[1]; if (s > T * 0.6) { y1 = q[0]; break; } } } if (y1 < hi + 3) y1 = Math.max(B.y1, hi + 3.4);
     const cx = P.reduce((q, p) => q + p[0], 0) / P.length, cz = P.reduce((q, p) => q + p[1], 0) / P.length, ci = near(cx, cz)[1], casino = B === cas, grand = casino || ci > 1540 || ci < 100, blvd = ci > 1060 && ci < 1320;
     const H = y1 - lo, modern = !casino && (H > (grand ? 38 : blvd ? 20 : 28) || (!grand && H > 13 && r() < 0.35)), fl = modern ? 3.05 : 3.45, bay = modern ? 3.6 : 3.15;
