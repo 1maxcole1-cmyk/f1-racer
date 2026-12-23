@@ -1551,6 +1551,7 @@ const wetMat = (name, dark, gloss) => { const e = sc && sc.findByName(name); if 
 wetMat('Asphalt', 0.72, 0.8); wetMat('Curbs', 0.8, 0.7); wetMat('Grass', 0.82, 0.35); wetMat('Gravel', 0.75, 0.3);
 if (game.env) { if (game.env.flood) game.env.flood.enabled = night || (dusk && rain); if (game.env.winMat) { game.env.winMat.emissive = night || dusk ? new pc.Color(1, 1, 1) : new pc.Color(0, 0, 0); game.env.winMat.update(); } if (game.env.medMat) { game.env.medMat.emissive = night || dusk ? new pc.Color(1, 1, 1) : new pc.Color(0, 0, 0); game.env.medMat.update(); } if (game.env.lmMat) { game.env.lmMat.emissiveIntensity = night ? 2.5 : dusk ? 1.6 : 1.1; game.env.lmMat.update(); } if (game.env.neonMat) { game.env.neonMat.emissiveIntensity = night ? 2.2 : dusk ? 1.4 : 0.5; game.env.neonMat.update(); } }
 if (game.rain) game.rain.root.enabled = rain;
+try { CITY.env(game, W); } catch (e) { console.warn('city env', e); }
 }
 
 function texFacade(app, lit) {
@@ -3364,7 +3365,7 @@ const samp = []; const step = Math.max(1, Math.round(90 / td.ds)); for (let i = 
 const near = (box) => { let b = 1e12; for (const p of samp) { const d = g3dObbDist(box, p); if (d < b) b = d; } return b; };
 const R = opts.radius || 1300, list = [];
 const walk = async (tile) => { if (!alive()) return; const box = tile.boundingVolume && tile.boundingVolume.box; if (!box) return; const d = near(box); if (d > R) return;
-const want = d < 130 ? 2.1 : d < 380 ? 4.1 : d < 800 ? 12.1 : 32.2; /* sharp right next to the circuit, coarser further away */ const c = tile.content;
+const want = td.def.id === 'monaco' && d < 70 ? 0.7 : d < 130 ? 2.1 : d < 380 ? 4.1 : d < 800 ? 12.1 : 32.2; /* sharp right next to the circuit, coarser further away */ const c = tile.content;
 if (c && c.uri && /\.json/.test(c.uri)) { if (!session) { const s = new URL(c.uri, base).searchParams.get('session'); if (s) session = s; } const sub = await getJ(c.uri); await walk(sub.root); return; }
 if (tile.geometricError <= want || !tile.children || !tile.children.length) { if (c && c.uri) list.push({ uri: c.uri, d }); return; }
 await Promise.all(tile.children.map(walk)); };
@@ -3432,10 +3433,211 @@ mesh.setPositions(P); mesh.update(); } } catch (e) { console.warn('g3d ground', 
 const sea = root.findByName('Sea'); if (sea) sea.translate(0, -1.5, 0);
 }
 
+// =====================================================================
+//  REALISTIC CITY LOOK (Monaco): lights the scanned 3D city with a real sun and shadows, a computed
+//  sky, reflective water, yachts, scanned asphalt and car paint. Press F for a flight around the city.
+// =====================================================================
+const CITY = {
+sky(app,sun,W=1024,H=512,opt={}){
+  const Re=6371e3,Ra=6471e3,bR=[5.8e-6,13.5e-6,33.1e-6],bM=opt.mie||9e-6,HR=8000,HM=1200,g=.78,N=14,NL=5,I=opt.I||20;
+  const ray=(oy,dy)=>{const b=oy*dy,c=oy*oy-Ra*Ra;return -b+Math.sqrt(Math.max(0,b*b-c));};
+  const P=new Int32Array(512);{let s=opt.seed||7;const r=()=>(s=(s*16807)%2147483647)/2147483647;for(let i=0;i<256;i++)P[i]=i;for(let i=255;i>0;i--){const j=Math.floor(r()*(i+1));[P[i],P[j]]=[P[j],P[i]];}for(let i=0;i<256;i++)P[i+256]=P[i];}
+  const vn=(x,y)=>{const X=Math.floor(x),Y=Math.floor(y);let u=x-X,v=y-Y;u=u*u*(3-2*u);v=v*v*(3-2*v);const h=(a,b)=>P[P[a&255]+(b&255)]/255;return (h(X,Y)*(1-u)+h(X+1,Y)*u)*(1-v)+(h(X,Y+1)*(1-u)+h(X+1,Y+1)*u)*v;};
+  const fbm=(x,y,o)=>{let a=.5,s=0;for(let i=0;i<o;i++){s+=a*vn(x,y);x=x*2.03+17.1;y=y*2.03+9.2;a*=.5;}return s;};
+  const scat=(d)=>{const L=ray(Re+30,d[1]),ds=L/N,mu=d[0]*sun[0]+d[1]*sun[1]+d[2]*sun[2];const pR=3/(16*Math.PI)*(1+mu*mu),pM=3/(8*Math.PI)*((1-g*g)*(1+mu*mu))/((2+g*g)*Math.pow(1+g*g-2*g*mu,1.5));
+   let oR=0,oM=0;const R=[0,0,0],M=[0,0,0];
+   for(let i=0;i<N;i++){const t=(i+.5)*ds,x=d[0]*t,y=Re+30+d[1]*t,z=d[2]*t,r=Math.hypot(x,y,z),h=Math.max(0,r-Re),hr=Math.exp(-h/HR)*ds,hm=Math.exp(-h/HM)*ds;oR+=hr;oM+=hm;
+    const cz=(x*sun[0]+y*sun[1]+z*sun[2])/r;const LL=ray(r,cz)/NL;let lR=0,lM=0;for(let k=0;k<NL;k++){const tt=(k+.5)*LL,hh=Math.max(0,Math.hypot(x+sun[0]*tt,y+sun[1]*tt,z+sun[2]*tt)-Re);lR+=Math.exp(-hh/HR)*LL;lM+=Math.exp(-hh/HM)*LL;}
+    for(let c=0;c<3;c++){const ta=bR[c]*(oR+lR)+bM*1.1*(oM+lM),a=Math.exp(-ta)+.42*Math.exp(-.3*ta);R[c]+=a*hr;M[c]+=a*hm;}}
+   return [0,1,2].map(c=>I*(R[c]*bR[c]*pR+M[c]*bM*pM));};
+  // low-res scattering grid, then full-res clouds on top
+  const gw=128,gh=65,G=new Float32Array(gw*gh*3);for(let j=0;j<gh;j++){const el=Math.pow(j/(gh-1),2)*Math.PI/2+.004;for(let i=0;i<gw;i++){const az=(i/gw)*2*Math.PI;const s=scat([Math.cos(el)*Math.sin(az),Math.sin(el),Math.cos(el)*Math.cos(az)]);G.set(s,(j*gw+i)*3);}}
+  const look=(az,el,o)=>{const a=((az/(2*Math.PI))%1+1)%1*gw,b=Math.sqrt(Math.max(0,el)/(Math.PI/2))*(gh-1);const i=Math.floor(a),j=Math.min(gh-2,Math.floor(b)),u=a-i,v=Math.min(1,b-j);for(let c=0;c<3;c++){const q=(x,y)=>G[(y*gw+((x%gw)+gw)%gw)*3+c];o[c]=(q(i,j)*(1-u)+q(i+1,j)*u)*(1-v)+(q(i,j+1)*(1-u)+q(i+1,j+1)*u)*v;}return o;};
+  const T=Math.exp(-1/Math.max(.05,sun[1])*.12),sc=[1.0*T+.05,(.86-.25*(1-sun[1]))*T+.05,(.72-.42*(1-sun[1]))*T+.05];
+  const D=new Float32Array(W*H*4),o=[0,0,0];const cov=opt.cover==null?.47:opt.cover;
+  this.horizon=look(Math.atan2(sun[0],sun[2])+1.6,.03,[0,0,0]);
+  for(let y=0;y<H;y++){const el=(.5-(y+.5)/H)*Math.PI;for(let x=0;x<W;x++){
+   // PlayCanvas equirect: direction from uv
+   const az=((x+.5)/W)*2*Math.PI-Math.PI;const ce=Math.cos(el),d=[Math.sin(az)*ce,Math.sin(el),Math.cos(az)*ce];look(az,Math.max(el,.004),o);
+   if(el<0){const l=(o[0]+o[1]+o[2])/3*.42;o[0]=l*.98;o[1]=l;o[2]=l*1.08;}
+   else{const mu=d[0]*sun[0]+d[1]*sun[1]+d[2]*sun[2];
+    if(el>.015){const s=1/(d[1]+.06),px=d[0]*s*1.5+31,pz=d[2]*s*1.5+57;let w=fbm(px,pz,6);let den=Math.min(1,Math.max(0,(w-cov)*5.5));
+     if(den>0){const w2=fbm(px+sun[0]*.16,pz+sun[2]*.16,5);const lit=Math.min(1,Math.max(0,.62+(w-w2)*4.2-den*.22));const ed=Math.pow(Math.max(0,mu),10)*(1-den)*2.2;const f=den*Math.min(1,(el-.015)*7)*.93;
+      for(let c=0;c<3;c++){const amb=o[c]*.75+.05,cl=amb+sc[c]*(lit*1.15+ed);o[c]=o[c]*(1-f)+cl*f;}}
+     const ci=fbm(px*.5+90,pz*2.2+10,5);const cf=Math.min(.28,Math.max(0,(ci-.5)*1.1))*Math.min(1,el*5);for(let c=0;c<3;c++)o[c]=o[c]*(1-cf)+sc[c]*1.0*cf;}
+    if(mu>.9996){const k=(mu-.9996)/.0004;for(let c=0;c<3;c++)o[c]+=sc[c]*Math.min(1,k*3)*40;}}
+   const q=(y*W+x)*4;D[q]=o[0];D[q+1]=o[1];D[q+2]=o[2];D[q+3]=1;}}
+  const tex=new pc.Texture(app.graphicsDevice,{width:W,height:H,format:pc.PIXELFORMAT_RGBA32F,mipmaps:false,projection:pc.TEXTUREPROJECTION_EQUIRECT,addressU:pc.ADDRESS_REPEAT,addressV:pc.ADDRESS_CLAMP_TO_EDGE,minFilter:pc.FILTER_LINEAR,magFilter:pc.FILTER_LINEAR,levels:[D]});
+  this.skyTex=tex;const cube=pc.EnvLighting.generateSkyboxCubemap(tex,1024),src=pc.EnvLighting.generateLightingSource(tex),atlas=pc.EnvLighting.generateAtlas(src);
+  this.cube=cube;app.scene.envAtlas=atlas;app.scene.skybox=cube;app.scene.skyboxMip=0;app.scene.skyboxIntensity=opt.sky||1;app.scene.exposure=opt.exp||1;return this;
+ },
+relight(game, o = {}) {
+  const app = game.app, dev = app.graphicsDevice, grp = game.td.g3dGroup, L = grp.children.slice(); let cut = 0;
+  const T = L.map(e => { const mi = e.render.meshInstances[0], P = [], I = [], U = []; mi.mesh.getPositions(P); mi.mesh.getIndices(I); mi.mesh.getUvs(0, U); return { P, I, U, tex: mi.material.emissiveMap }; }).filter(t => t.tex && t.U.length);
+  // sea level = the most common height below the lowest bit of track
+  const h = new Map(), lo = Math.min(...game.td.h); for (const t of T) for (let i = 1; i < t.P.length; i += 3) { const k = Math.round(t.P[i] * 10); h.set(k, (h.get(k) || 0) + 1); }
+  let b = 0; for (const k of h.keys()) { if (k / 10 >= lo - 2) continue; let v = 0; for (let j = -3; j <= 3; j++) v += h.get(k + j) || 0; if (v > b) { b = v; this.seaY = k / 10; } } const sy = this.seaY;
+  let layer = app.scene.layers.getLayerByName('CityReflect'); if (!layer) { layer = new pc.Layer({ name: 'CityReflect' }); app.scene.layers.push(layer); } this.layer = layer;
+  // 1. throw away the scanned sea surface (blue, flat, at sea level): real water replaces it
+  const pcv = document.createElement('canvas'), pg = pcv.getContext('2d', { willReadFrequently: true });
+  for (const t of T) { const { P, U, I } = t, src = t.tex.getSource(), W = src.width, H = src.height; t.K = []; t.low = false; for (let i = 1; i < P.length; i += 3) if (P[i] < sy + 3) { t.low = true; break; }
+    let px = null; if (t.low) { pcv.width = W; pcv.height = H; pg.drawImage(src, 0, 0); px = pg.getImageData(0, 0, W, H).data; }
+    for (let q = 0; q < I.length; q += 3) { const A = I[q], B = I[q + 2], C = I[q + 1], ya = P[A * 3 + 1], yb = P[B * 3 + 1], yc = P[C * 3 + 1], mx = Math.max(ya, yb, yc), mn = Math.min(ya, yb, yc);
+      if (t.low) { if (mx < sy + 0.4) { cut++; continue; } if (mx < sy + 4 && mx - mn < 1.5) { const u = (U[A * 2] + U[B * 2] + U[C * 2]) / 3, v = (U[A * 2 + 1] + U[B * 2 + 1] + U[C * 2 + 1]) / 3, k = (Math.min(H - 1, Math.max(0, Math.floor(v * H))) * W + Math.min(W - 1, Math.max(0, Math.floor(u * W)))) * 4; if (px[k + 2] > px[k] * 1.22 && px[k] < 120) { cut++; continue; } } }
+      t.K.push(A, B, C); } }
+  // 2. find boats floating on their own and swap them for clean models
+  const G = 1400, gx = -700, gz = -700, hg = new Float32Array(G * G).fill(-1e9), cell = (x, z) => { const i = Math.floor(x - gx), j = Math.floor(z - gz); return i < 0 || j < 0 || i >= G || j >= G ? -1 : j * G + i; };
+  const mark = (ax, ay, az, bx, by, bz, cx, cy, cz, d) => { const c = cell((ax + bx + cx) / 3, (az + bz + cz) / 3); const y = Math.max(ay, by, cy); if (c >= 0 && y > hg[c]) hg[c] = y; const s = Math.max(Math.abs(ax - bx), Math.abs(az - bz), Math.abs(bx - cx), Math.abs(bz - cz), Math.abs(ax - cx), Math.abs(az - cz)); if (s < 0.9 || d > 7) return; const X = (ax + bx) / 2, Y = (ay + by) / 2, Z = (az + bz) / 2, x = (bx + cx) / 2, yy = (by + cy) / 2, z = (bz + cz) / 2, u = (ax + cx) / 2, v = (ay + cy) / 2, w = (az + cz) / 2; mark(ax, ay, az, X, Y, Z, u, v, w, d + 1); mark(X, Y, Z, bx, by, bz, x, yy, z, d + 1); mark(u, v, w, x, yy, z, cx, cy, cz, d + 1); mark(X, Y, Z, x, yy, z, u, v, w, d + 1); };
+  for (const t of T) if (t.low) { const P = t.P; for (let q = 0; q < t.K.length; q += 3) { const a = t.K[q] * 3, b2 = t.K[q + 1] * 3, c = t.K[q + 2] * 3; if (Math.max(P[a + 1], P[b2 + 1], P[c + 1]) < sy + 0.9) continue; mark(P[a], P[a + 1], P[a + 2], P[b2], P[b2 + 1], P[b2 + 2], P[c], P[c + 1], P[c + 2], 0); } }
+  for (const t of T) if (!t.low) for (let i = 0; i < t.P.length; i += 3) { const c = cell(t.P[i], t.P[i + 2]); if (c >= 0) hg[c] = Math.max(hg[c], t.P[i + 1]); }
+  const lab = new Int32Array(G * G), boats = []; let id = 0; const st = [];
+  for (let s = 0; s < G * G; s++) { if (lab[s] || hg[s] < sy + 0.9) continue; id++; st.push(s); lab[s] = id; const C = []; let top = -1e9; while (st.length) { const c = st.pop(); if (C.length < 4000) C.push(c); else C.big = 1; top = Math.max(top, hg[c]); const x = c % G, y = (c - x) / G; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= G || Y >= G) continue; const k = Y * G + X; if (!lab[k] && hg[k] > sy + 0.9) { lab[k] = id; st.push(k); } } }
+    if (C.big || C.length < 14) continue; let mx = 0, mz = 0; for (const c of C) { mx += c % G; mz += Math.floor(c / G); } mx /= C.length; mz /= C.length; let xx = 0, zz = 0, xz = 0; for (const c of C) { const x = c % G - mx, z = Math.floor(c / G) - mz; xx += x * x; zz += z * z; xz += x * z; } const an = 0.5 * Math.atan2(2 * xz, xx - zz), ca = Math.cos(an), sa = Math.sin(an); let a0 = 1e9, a1 = -1e9, b0 = 1e9, b1 = -1e9; for (const c of C) { const x = c % G - mx, z = Math.floor(c / G) - mz, p = x * ca + z * sa, q = -x * sa + z * ca; a0 = Math.min(a0, p); a1 = Math.max(a1, p); b0 = Math.min(b0, q); b1 = Math.max(b1, q); }
+    const len = a1 - a0 + 1, wid = b1 - b0 + 1, ht = top - sy; if (len < 7 || len > 95 || len / wid < 1.7 || len / wid > 7.5 || ht < 1.6 || ht > len * 0.75) continue; const ox = mx + (a0 + a1) / 2 * ca - (b0 + b1) / 2 * sa, oz = mz + (a0 + a1) / 2 * sa + (b0 + b1) / 2 * ca; boats.push({ id, x: ox + gx, z: oz + gz, len, wid, yaw: Math.atan2(ca, sa) }); }
+  const gone = new Set(boats.map(q => q.id)); this.boats = boats;
+  if (gone.size) for (const t of T) if (t.low) { const P = t.P, K = []; for (let q = 0; q < t.K.length; q += 3) { const a = t.K[q] * 3, b2 = t.K[q + 1] * 3, c = t.K[q + 2] * 3; const x = (P[a] + P[b2] + P[c]) / 3, z = (P[a + 2] + P[b2 + 2] + P[c + 2]) / 3; let hit = false; for (const [dx, dz] of [[0, 0], [1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5]]) { const k = cell(x + dx, z + dz); if (k >= 0 && gone.has(lab[k])) { hit = true; break; } } if (!hit) K.push(t.K[q], t.K[q + 1], t.K[q + 2]); } t.K = K; }
+  // 3. merge thousands of tiles into a few big batches. Neighbours share a batch, so chunks of city can be skipped off screen
+  const mort = (x, z) => { let r = 0; for (let i = 0; i < 10; i++) r |= ((x >> i & 1) << (2 * i)) | ((z >> i & 1) << (2 * i + 1)); return r; };
+  for (const t of T) { let x = 0, z = 0; for (let i = 0; i < t.P.length; i += 3) { x += t.P[i]; z += t.P[i + 2]; } const n = t.P.length / 3; t.k = mort(Math.max(0, Math.min(1023, Math.floor((x / n + 4096) / 8))), Math.max(0, Math.min(1023, Math.floor((z / n + 4096) / 8)))); }
+  T.sort((a, c) => a.k - c.k);
+  const S = 4096; let free, cur = null; const batches = []; const open = () => { const cv = document.createElement('canvas'); cv.width = cv.height = S; cur = { cv, g: cv.getContext('2d'), P: [], N: [], U: [], I: [], R: [], n: 0 }; free = [[0, 0, S]]; batches.push(cur); };
+  const alloc = (s) => { let bi = -1; for (let i = 0; i < free.length; i++) if (free[i][2] >= s && (bi < 0 || free[i][2] < free[bi][2])) bi = i; if (bi < 0) return null; let [x, y, w] = free.splice(bi, 1)[0]; while (w > s) { w /= 2; free.push([x + w, y, w], [x, y + w, w], [x + w, y + w, w]); } return [x, y]; };
+  open();
+  // scanned walls are crumpled: average the shading of nearby points that face the same way so they read as flat
+  const acc = [new Map(), new Map()], dirs = (x, y, z) => { if (y > 0.75) return 0; if (y < -0.75) return 1; return 2 + ((Math.round(Math.atan2(x, z) / (Math.PI / 4)) + 8) % 8); }, key = (P, i, n, g) => { const o = g * 2.5; return ((Math.floor((P[i] + o) / 5) + 1000) * 2000 + Math.floor((P[i + 2] + o) / 5) + 1000) * 2000 + (Math.floor((P[i + 1] + o) / 5) + 100) * 10 + n; };
+  for (const t of T) { if (!t.K.length) continue; const P = t.P, N = t.N = pc.calculateNormals(P, t.K); for (let i = 0; i < P.length; i += 3) { const n = dirs(N[i], N[i + 1], N[i + 2]); for (let g = 0; g < 2; g++) { const k = key(P, i, n, g); let q = acc[g].get(k); if (!q) acc[g].set(k, q = [0, 0, 0]); q[0] += N[i]; q[1] += N[i + 1]; q[2] += N[i + 2]; } } }
+  for (const t of T) { if (!t.K.length) continue; const { P, N } = t; for (let i = 0; i < P.length; i += 3) { let x = N[i] * 0.3, y = N[i + 1] * 0.3, z = N[i + 2] * 0.3; const n = dirs(N[i], N[i + 1], N[i + 2]); for (let g = 0; g < 2; g++) { const q = acc[g].get(key(P, i, n, g)), l = Math.hypot(q[0], q[1], q[2]) || 1; x += q[0] / l * 0.5; y += q[1] / l * 0.5; z += q[2] / l * 0.5; } const l = Math.hypot(x, y, z) || 1; N[i] = x / l; N[i + 1] = y / l; N[i + 2] = z / l; } }
+  for (const t of T) { if (!t.K.length) continue; const { P, U, K } = t, src = t.tex.getSource(), W = src.width, H = src.height, s = Math.min(S, 2 ** Math.ceil(Math.log2(Math.max(W, H)))); let a = alloc(s); if (!a) { open(); a = alloc(s); } cur.g.drawImage(src, a[0], a[1], W, H);
+    const N = t.N, n0 = cur.n; for (let i = 0; i < P.length; i++) { cur.P.push(P[i]); cur.N.push(N[i]); }
+    for (let i = 0; i < U.length; i += 2) cur.U.push((a[0] + 0.75 + Math.min(1, Math.max(0, U[i])) * (W - 1.5)) / S, (a[1] + 0.75 + Math.min(1, Math.max(0, U[i + 1])) * (H - 1.5)) / S);
+    for (let q = 0; q < K.length; q += 3) { cur.I.push(K[q] + n0, K[q + 1] + n0, K[q + 2] + n0); if (Math.max(P[K[q] * 3 + 1], P[K[q + 1] * 3 + 1], P[K[q + 2] * 3 + 1]) > sy + 1.4) cur.R.push(K[q] + n0, K[q + 1] + n0, K[q + 2] + n0); } cur.n += P.length / 3; }
+  for (const e of L) { const m = e.render.meshInstances[0].material; if (m.emissiveMap) m.emissiveMap.destroy(); e.destroy(); m.destroy(); }
+  for (const q of batches) { if (!q.n) continue; const tex = new pc.Texture(dev, { width: S, height: S, format: pc.PIXELFORMAT_RGBA8, mipmaps: true, anisotropy: 8, minFilter: pc.FILTER_LINEAR_MIPMAP_LINEAR, magFilter: pc.FILTER_LINEAR, addressU: pc.ADDRESS_CLAMP_TO_EDGE, addressV: pc.ADDRESS_CLAMP_TO_EDGE }); tex.setSource(q.cv); tex.upload();
+    const m = new pc.StandardMaterial(); m.diffuse = new pc.Color(1, 1, 1).mulScalar(o.dif || 0.8); m.diffuseMap = tex; m.gloss = 0.3; m.useMetalness = true; m.metalness = 0; m.twoSidedLighting = true; m.cull = pc.CULLFACE_NONE; m.update();
+    const mk = (I) => { const M = new pc.Mesh(dev); M.setPositions(q.P); M.setNormals(q.N); M.setUvs(0, q.U); M.setIndices(new Uint32Array(I)); M.update(pc.PRIMITIVE_TRIANGLES); return new pc.MeshInstance(M, m); };
+    const e = new pc.Entity('g3d'); e.addComponent('render', { meshInstances: [mk(q.I)], castShadows: true, receiveShadows: true, layers: [pc.LAYERID_WORLD] }); grp.addChild(e);
+    if (q.R.length) { const r = new pc.Entity('g3dRefl'); r.addComponent('render', { meshInstances: [mk(q.R)], castShadows: false, layers: [layer.id] }); grp.addChild(r); } }
+  return T.length + ' tiles -> ' + batches.length + ' batches, ' + boats.length + ' boats';
+},
+sun(game,dir,I,col,dist){const l=game.app.root.findByName('Light'),L=l.light;const q=new pc.Quat().setFromDirections(new pc.Vec3(0,1,0),new pc.Vec3(...dir));l.setRotation(q);L.intensity=I;L.color=new pc.Color(...col);L.shadowDistance=dist;L.numCascades=4;L.cascadeDistribution=.72;L.shadowResolution=4096;L.shadowBias=.25;L.normalOffsetBias=.35;L.shadowIntensity=1;L.castShadows=true;},
+dir: (elD,azD)=>{const e=elD*Math.PI/180,a=azD*Math.PI/180;return [Math.cos(e)*Math.sin(a),Math.sin(e),Math.cos(e)*Math.cos(a)];},
+water(game){
+  const app=game.app,dev=app.graphicsDevice,root=game.scene.root;for(const nm of ['Sea','Beach','OSM Water','Boats'])for(const e of root.find(x=>x.name===nm))e.enabled=false;
+  // mirrored camera: the city really reflects in the harbour
+  const rt=new pc.RenderTarget({colorBuffer:new pc.Texture(dev,{width:1024,height:576,format:pc.PIXELFORMAT_RGBA16F,mipmaps:false,minFilter:pc.FILTER_LINEAR,magFilter:pc.FILTER_LINEAR,addressU:pc.ADDRESS_CLAMP_TO_EDGE,addressV:pc.ADDRESS_CLAMP_TO_EDGE}),depth:true});
+  const rc=new pc.Entity('ReflectCam');rc.addComponent('camera',{layers:[this.layer.id,pc.LAYERID_SKYBOX],priority:-5,renderTarget:rt,nearClip:1,farClip:12000,clearColor:new pc.Color(.5,.6,.7),toneMapping:pc.TONEMAP_LINEAR,gammaCorrection:pc.GAMMA_NONE});app.root.addChild(rc);this.rc=rc;
+  const mesh=pc.Mesh.fromGeometry(dev,new pc.PlaneGeometry({halfExtents:new pc.Vec2(20000,20000),widthSegments:40,lengthSegments:40}));
+  const mat=new pc.ShaderMaterial({uniqueName:'CityWater',attributes:{aPosition:pc.SEMANTIC_POSITION},
+   vertexGLSL:`attribute vec3 aPosition;uniform mat4 matrix_model;varying vec3 vW;varying vec4 vC;void main(){vec4 w=matrix_model*vec4(aPosition,1.);vW=w.xyz;vC=matrix_viewProjection*w;gl_Position=vC;}`,
+   fragmentGLSL:`precision highp float;varying vec3 vW;varying vec4 vC;uniform vec3 uSun,uSunCol,uFog;uniform float uT,uDen;uniform sampler2D uRef;
+   float h(vec2 p){p=fract(p*vec2(.1031,.1030));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x*43.7);}
+   vec3 nd(vec2 p){vec2 i=floor(p),f=fract(p),u=f*f*f*(f*(f*6.-15.)+10.),d=30.*f*f*(f*(f-2.)+1.);float a=h(i),b=h(i+vec2(1,0)),c=h(i+vec2(0,1)),e=h(i+vec2(1,1));return vec3(a+(b-a)*u.x+(c-a)*u.y+(a-b-c+e)*u.x*u.y,d*(vec2(b-a,c-a)+(a-b-c+e)*u.yx));}
+   void main(){vec3 V=view_position-vW;float D=length(V);V/=D;vec2 p=vW.xz;vec2 g=vec2(0);float a=.55,f=.045;vec2 w=vec2(.8,.6);float lost=0.;mat2 R=mat2(.8,.6,-.6,.8);
+    for(int i=0;i<7;i++){float px=D*.0016*f/max(.06,V.y);float k=1.-smoothstep(.25,.9,px);vec3 n=nd(p*f+w*uT*(.25+f*1.3));g+=a*n.yz*k*.16;lost+=a*(1.-k);a*=.8;f*=1.93;w=R*w;p=p+vec2(13.7,7.1);}
+    vec3 N=normalize(vec3(-g.x,1.,-g.y));float nv=max(.02,dot(N,V));float F=.02+.98*pow(1.-nv,5.);F=mix(F,F*.72,clamp(lost,0.,1.));
+    vec2 uv=vC.xy/vC.w*.5+.5;uv.y=1.-uv.y;vec2 off=vec2(N.x,abs(N.z)*1.2)*.11*min(1.,60./D+.35);vec3 R0=vec3(0);for(int j=0;j<5;j++){float s=(float(j)-2.)*.006*(1.+lost*3.);R0+=texture2D(uRef,clamp(uv+off+vec2(0.,s),.002,.998)).rgb;}R0*=.2;R0=min(R0,vec3(6.));
+    vec3 H=normalize(V+uSun);float r=.1+.16*clamp(lost,0.,1.);float a2=r*r*r*r;float nh=max(0.,dot(N,H));float q=nh*nh*(a2-1.)+1.;float sp=a2/(3.14159*q*q)*.25*F/max(.08,nv);
+    vec3 deep=vec3(.006,.045,.075)*(.55+.9*max(0.,uSun.y))*1.6;float sss=pow(max(0.,dot(V,-uSun)),4.)*.05;vec3 body=deep+vec3(.01,.09,.09)*(sss+max(0.,g.x+g.y)*.22);
+    vec3 c=mix(body,R0,F)+uSunCol*min(sp,14.);float fg=1.-exp(-pow(D*uDen,2.));gl_FragColor=vec4(mix(c,uFog,fg),1.);}`});
+  const e=new pc.Entity('CityWater');e.addComponent('render',{meshInstances:[new pc.MeshInstance(mesh,mat)],castShadows:false,receiveShadows:false});e.setPosition(0,this.seaY+.4,0);game.scene.root.addChild(e);
+  mat.setParameter('uRef',rt.colorBuffer);this.wmat=mat;this.wy=this.seaY+.4;this.t=0;return this;
+ },
+frame(game, dt) {
+  if (!this.on) return; this.t += dt; this.n++; const c = game.cam;
+  if (this.tour) { this.tour.t += dt; const s = this.tour.t / 15; if (s >= 1) this.fly(game); else { const v = this.at(this.tour.arc(s * 0.86 + 0.14 * s * s * (3 - 2 * s))); c.camera.fov = 56; c.setPosition(...v[0]); c.lookAt(...v[1]); } }
+  for (const m of this.movers || []) { const d = ((m.v * this.t + 400) % 800) - 400, x = m.x + Math.sin(m.yaw) * d, z = m.z + Math.cos(m.yaw) * d, r = Math.sin(this.t * 0.9 + m.x); m.e.setLocalPosition(x, this.wy + r * 0.12, z); m.e.setLocalEulerAngles(-1.2 + r * 0.6, m.yaw * 180 / Math.PI, r * 0.8); m.w.setLocalPosition(x, this.wy, z); }
+  const p = c.getPosition(), f = c.forward, rc = this.rc, h = this.wy; if (!rc) return; rc.enabled = p.y < h + 400 && this.n % (this.every || 1) === 0;
+  rc.camera.fov = c.camera.fov; rc.camera.aspectRatioMode = pc.ASPECT_MANUAL; rc.camera.aspectRatio = c.camera.aspectRatio; rc.camera.horizontalFov = c.camera.horizontalFov; rc.setPosition(p.x, 2 * h - p.y, p.z); rc.lookAt(p.x + f.x, 2 * h - p.y - f.y, p.z + f.z); this.wmat.setParameter('uT', this.t);
+},
+grade(game,o={}){const fc=o.fog||this.horizon,app=game.app,d=o.den==null?.00016:o.den;app.scene.fog.type=d?pc.FOG_EXP2:pc.FOG_NONE;app.scene.fog.color=new pc.Color(...fc.map(v=>Math.pow(Math.min(1,v),1/2.2)));app.scene.fog.density=d;const w=this.wmat;if(w){w.setParameter('uSun',this.S);w.setParameter('uSunCol',o.sunCol||[6,4.6,3.2]);w.setParameter('uFog',fc.map(v=>Math.min(1,v)));w.setParameter('uDen',d);}
+  const cf=game.cameraFrame;if(cf){cf.vignette.intensity=.18;cf.bloom.intensity=o.bloom||.02;cf.grading.contrast=o.con||1.06;cf.grading.saturation=o.sat||1.05;cf.grading.brightness=1;cf.ssao.intensity=.7;cf.ssao.radius=9;cf.ssao.samples=14;cf.update();}
+  game.cam.camera.farClip=26000;game.cam.camera.nearClip=.4;},
+looks: {"day":{"el":27,"az":-38,"I":2.5,"col":[1,0.9,0.76],"sky":{"cover":0.5},"den":0.0001,"sunCol":[5,4.2,3.2],"con":1.12,"sat":1.12,"exp":0.92},"golden":{"el":9,"az":-52,"I":3.1,"col":[1,0.66,0.36],"sky":{"cover":0.44,"mie":0.000009},"den":0.00014,"sunCol":[9,5,2.2],"con":1.12,"sat":1.12,"exp":1}},
+quality(game, mode) { // 'film' for the flyover, 'play' while driving
+  const app = game.app, l = app.root.findByName('Light'), L = l.light; let r = app.root.findByName('ReflectSun');
+  if (!r) { r = new pc.Entity('ReflectSun'); r.addComponent('light', { type: 'directional', castShadows: false }); app.root.addChild(r); }
+  r.setRotation(l.getRotation()); r.light.intensity = L.intensity * 0.85; r.light.color = L.color; r.light.layers = [this.layer.id];
+  const film = mode === 'film'; this.every = film ? 1 : 3; L.numCascades = film ? 4 : 3; L.shadowDistance = film ? 1500 : 420; L.shadowResolution = film ? 4096 : 2048;
+  const cf = game.cameraFrame; if (cf) { cf.ssao.radius = film ? 9 : 2.4; cf.ssao.intensity = film ? 0.7 : 0.5; cf.grading.contrast = film ? 1.1 : 1.04; cf.grading.brightness = film ? 1 : 1.05; cf.update(); }
+},
+at: function(u){const K=this.path,n=K.length-1,x=Math.min(.9999,Math.max(0,u))*n,i=Math.floor(x),t=x-i,q=(j,a,b)=>K[Math.min(n,Math.max(0,j))][a][b],cr=(a,b)=>{const p0=q(i-1,a,b),p1=q(i,a,b),p2=q(i+1,a,b),p3=q(i+2,a,b);return .5*(2*p1+(p2-p0)*t+(2*p0-5*p1+4*p2-p3)*t*t+(3*p1-p0-3*p2+p3)*t*t*t);};return [[0,1,2].map(b=>cr(0,b)),[0,1,2].map(b=>cr(1,b))];},
+arc: function(){const n=600,T=[0];let p=this.at(0)[0];for(let i=1;i<=n;i++){const q=this.at(i/n)[0];T.push(T[i-1]+Math.hypot(q[0]-p[0],q[1]-p[1],q[2]-p[2]));p=q;}return s=>{const w=s*T[n];let i=1;while(i<n&&T[i]<w)i++;return (i-1+(w-T[i-1])/(T[i]-T[i-1]))/n;};},
+path: [[[900,-22,430],[250,5,-150]],[[600,20,300],[150,-10,-200]],[[290,30,230],[-150,-25,-120]],[[-40,55,330],[-250,-30,40]],[[-330,100,260],[0,-40,60]],[[-400,140,20],[150,-40,130]],[[-330,160,-160],[250,-40,150]],[[60,160,-400],[160,-30,120]],[[420,130,-420],[-100,-40,200]]],
+wants(game, td) { return !!(td && td.def && td.def.id === 'monaco' && td.g3dGroup && game.settings.gfx !== 'low' && game.cameraFrame); },
+start(game) {
+  if (!this.wants(game, game.td)) return;
+  this.stop(game); this.on = true; this.t = 0; this.n = 0; const root = game.scene.root;
+  for (const n of ['Far Terrain', 'Outer Ground']) { const e = root.findByName(n); if (e) e.enabled = false; }
+  this.info = this.relight(game); this.water(game); this.yachts(game); this.road(game); this.paint(game);
+  for (const n of ['Buildings', 'Stadium Roofs', 'Stadiums', 'Barriers']) for (const e of root.find(x => x.name === n && x.render)) { e.render.castShadows = true; for (const mi of e.render.meshInstances) { mi.material.diffuse = mi.material.diffuse.clone().mulScalar(0.68); mi.material.update(); } }
+  this.env(game, game.weather || { tod: 'day', cond: 'sun' });
+},
+stop(game) {
+  this.tour = null; if (!this.on) return; this.on = false; const root = game.app.root;
+  if (this.rc) { const rt = this.rc.camera.renderTarget; this.rc.destroy(); if (rt) { rt.destroyTextureBuffers(); rt.destroy(); } this.rc = null; }
+  const r = root.findByName('ReflectSun'); if (r) r.destroy();
+  const cf = game.cameraFrame; if (cf && this.was) { Object.assign(cf.ssao, this.was.ssao); Object.assign(cf.grading, this.was.grading); cf.vignette.intensity = this.was.vig; cf.update(); }
+  game.cam.camera.farClip = 9000; game.cam.camera.nearClip = 0.1; game.app.scene.exposure = 1; if (game.app.scene.fog) game.app.scene.fog.type = pc.FOG_LINEAR;
+  const l = root.findByName('Light'); if (l && l.light) { l.light.numCascades = 3; l.light.shadowResolution = 2048; l.light.shadowDistance = 140; l.light.cascadeDistribution = 0.6; l.light.shadowBias = 0.12; l.light.normalOffsetBias = 0.04; }
+},
+env(game, W) {
+  if (!this.on) return; const cf = game.cameraFrame; if (cf && !this.was) this.was = { ssao: { radius: cf.ssao.radius, intensity: cf.ssao.intensity, samples: cf.ssao.samples }, grading: { contrast: cf.grading.contrast, saturation: cf.grading.saturation, brightness: cf.grading.brightness }, vig: cf.vignette.intensity };
+  const clear = W.tod !== 'night' && W.cond !== 'rain';
+  if (clear) { const k = this.looks[W.cond === 'cloud' ? 'day' : 'golden']; this.S = this.dir(k.el, k.az); const key = k.el + '|' + k.az;
+    if (this.skyKey !== key) { this.skyCache = this.skyCache || {}; const c = this.skyCache[key]; if (c) Object.assign(game.app.scene, c); else { this.sky(game.app, this.S, 1024, 512, Object.assign({ exp: k.exp }, k.sky)); this.skyCache[key] = { envAtlas: game.app.scene.envAtlas, skybox: game.app.scene.skybox }; } this.skyCache[key].h = this.skyCache[key].h || this.horizon; }
+    Object.assign(game.app.scene, { envAtlas: this.skyCache[key].envAtlas, skybox: this.skyCache[key].skybox, skyboxMip: 0, skyboxIntensity: 1, exposure: k.exp }); this.horizon = this.skyCache[key].h;
+    this.sun(game, this.S, k.I, k.col, 420); this.grade(game, k);
+  } else { this.S = this.dir(30, -40); const f = W.tod === 'night' ? [0.012, 0.016, 0.03] : [0.32, 0.35, 0.38]; this.grade(game, { fog: f, den: 0.00016, sunCol: W.tod === 'night' ? [0.15, 0.17, 0.22] : [0.2, 0.2, 0.2], con: 1.05, sat: 1.05 }); }
+  this.quality(game, this.tour ? 'film' : 'play');
+},
+road(game) {
+  const e = game.scene.root.findByName('Asphalt'); if (!e || !e.render) return; const dev = game.app.graphicsDevice, mi = e.render.meshInstances[0], P = [], N = [], I = [], C = [], U = [];
+  mi.mesh.getPositions(P); mi.mesh.getNormals(N); mi.mesh.getIndices(I); mi.mesh.getColors(C); for (let i = 0; i < P.length; i += 3) U.push(P[i] / 3.2, P[i + 2] / 3.2);
+  const M = new pc.Mesh(dev); M.setPositions(P); if (N.length) M.setNormals(N); M.setUvs(0, U); M.setIndices(I); M.update(pc.PRIMITIVE_TRIANGLES);
+  const load = (n) => new Promise((ok, no) => { const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => { const t = new pc.Texture(dev, { width: im.width, height: im.height, format: pc.PIXELFORMAT_RGBA8, mipmaps: true, anisotropy: 16, minFilter: pc.FILTER_LINEAR_MIPMAP_LINEAR, magFilter: pc.FILTER_LINEAR, addressU: pc.ADDRESS_REPEAT, addressV: pc.ADDRESS_REPEAT }); t.setSource(im); ok(t); }; im.onerror = no; im.src = this.assets + n; });
+  Promise.all([load('asphalt.jpg'), load('asphalt-normal.jpg')]).then(([d, n]) => { if (!this.on || !e.render) return; const m = new pc.StandardMaterial(); m.diffuseMap = d; m.diffuse = new pc.Color(1.5, 1.55, 1.68); m.normalMap = n; m.bumpiness = 1.1; m.useMetalness = true; m.metalness = 0; m.gloss = 0.42; m.update(); mi.mesh = M; mi.material = m; }).catch(() => console.warn('road textures not loaded'));
+},
+paint(game) {
+  const seen = new Set(), do1 = (root) => root && root.forEach(x => { if (!x.render) return; for (const mi of x.render.meshInstances) { const m = mi.material; if (seen.has(m)) continue; seen.add(m);
+    if (/^(body|Front Wing|Rear Wing|flapMesh)$/.test(x.name)) { m.gloss = 0.86; m.metalness = 0.28; m.clearCoat = 1; m.clearCoatGloss = 0.97; m.update(); }
+    else if (x.name === 'tyre') { m.gloss = 0.22; m.update(); } } });
+  do1(game.model); for (const a of game.ai || []) do1(a.model);
+  const f = game.scene.root.findByName('CatchFence'); if (f && f.render && !f._fine) { f._fine = 1; const m = f.render.meshInstances[0].material; m.opacityMapTiling = new pc.Vec2(5, 5); m.diffuse = new pc.Color(0.3, 0.31, 0.33); m.alphaTest = 0.34; m.alphaToCoverage = true; m.update(); }
+},
+yachtMesh(dev, tiers) {
+  const A = { P: [], C: [], I: [] }, B = { P: [], C: [], I: [] }; const white = [236, 238, 240], navy = [22, 30, 46], teak = [150, 112, 74], glass = [14, 18, 24], grey = [196, 200, 204];
+  const strip = (M, a, b, col) => { const n = a.length, s = M.P.length / 3; for (const r of [a, b]) for (const p of r) { M.P.push(...p); M.C.push(...col, 255); } for (let i = 0; i < n - 1; i++) M.I.push(s + i, s + n + i, s + i + 1, s + i + 1, s + n + i, s + n + i + 1); };
+  const cap = (M, ring, col) => { const s = M.P.length / 3; let x = 0, y = 0, z = 0; for (const p of ring) { x += p[0]; y += p[1]; z += p[2]; } M.P.push(x / ring.length, y / ring.length, z / ring.length); M.C.push(...col, 255); for (const p of ring) { M.P.push(...p); M.C.push(...col, 255); } for (let i = 1; i < ring.length; i++) M.I.push(s, s + i, s + i + 1); };
+  const beam = tiers > 1 ? 0.098 : 0.14, H = tiers > 1 ? 0.075 : 0.1; // hull
+  const half = (z, f) => { const bow = 0.5 - (1 - f) * 0.07, t = Math.max(0, (z + 0.1) / (bow + 0.1)); return z > bow ? 0 : beam * (0.8 + 0.2 * f) * Math.pow(Math.max(0, 1 - Math.pow(t, 2.3)), 0.8) * (z < -0.3 ? 0.93 + 0.07 * (z + 0.5) / 0.2 : 1); };
+  const ring = (f, y) => { const R = [], n = 26; for (let i = 0; i <= n; i++) { const z = -0.5 + (1 - (1 - f) * 0.07) * i / n; R.push([half(z, f), y + H * 0.42 * f * Math.pow(Math.max(0, z + 0.1), 1.6) * 2, z]); } const L = R.slice().reverse().map(p => [-p[0], p[1], p[2]]); return [...R, ...L, R[0]]; };
+  const lv = [[0, -0.03, navy], [0.25, H * 0.18, navy], [0.3, H * 0.2, white], [0.6, H * 0.55, white], [1, H, white]]; for (let i = 0; i < lv.length - 1; i++) strip(A, ring(lv[i][0], lv[i][1]), ring(lv[i + 1][0], lv[i + 1][1]), lv[i][2]);
+  const wl = ring(0.62, H * 0.57).map(p => [p[0] * 1.012, p[1], p[2]]), wh = ring(0.78, H * 0.74).map(p => [p[0] * 1.012, p[1], p[2]]); if (tiers > 1) { strip(B, wl.slice(7, 19), wh.slice(7, 19), glass); strip(B, wl.slice(34, 47), wh.slice(34, 47), glass); }
+  cap(A, ring(0.97, H * 0.97), teak);
+  const plan = (z0, z1, w, y, inset) => { const R = [], n = 20; for (let i = 0; i <= n; i++) { const a = -Math.PI / 2 + Math.PI * i / n; const c = Math.cos(a), s = Math.sin(a), e = 0.55; R.push([w * Math.sign(s) * Math.pow(Math.abs(s), e) * (1 - inset * 0.3), y, z1 - inset * 0.05 - (z1 - z0) * 0.42 * (1 - Math.pow(Math.abs(c), e))]); } R.push([w * 0.96, y, z0], [-w * 0.96, y, z0], R[0]); return R; };
+  let y = H, z0 = -0.36, z1 = tiers > 1 ? 0.24 : 0.14, w = beam * 0.86; const th = tiers > 1 ? 0.042 : 0.075;
+  for (let k = 0; k < tiers; k++) { const a = plan(z0, z1, w, y, 0), b = plan(z0, z1, w, y + th * 0.3, 0.1), c = plan(z0, z1, w, y + th * 0.82, 0.8), d = plan(z0 - 0.05, z1 - 0.012, w * 1.06, y + th * 0.82, 0.7), f = plan(z0 - 0.05, z1 - 0.012, w * 1.06, y + th, 0.75); strip(A, a, b, white); strip(B, b, c, glass); strip(A, d, f, white); cap(A, f, k === tiers - 1 ? white : teak); cap(A, d, grey); y += th; z0 += 0.075; z1 -= 0.085; w *= 0.86; }
+  const pole = (x, z, r, y0, y1, dz) => { const q = (yy, o) => [0, 1, 2, 3, 4].map(i => [x + r * Math.cos(i * Math.PI / 2), yy, z + o + r * Math.sin(i * Math.PI / 2)]); strip(A, q(y0, 0), q(y1, dz), white); }; if (tiers > 1) { pole(w * 0.5, z0 + 0.03, 0.005, y, y + 0.05, -0.025); pole(-w * 0.5, z0 + 0.03, 0.005, y, y + 0.05, -0.025); pole(0, z0 + 0.01, 0.003, y, y + 0.11, -0.02); }
+  return [A, B].map(M => { const N = pc.calculateNormals(M.P, M.I), m = new pc.Mesh(dev); m.setPositions(M.P); m.setNormals(N); m.setColors32(new Uint8Array(M.C)); m.setIndices(M.I); m.update(pc.PRIMITIVE_TRIANGLES); return m; });
+},
+yachts(game) {
+  const dev = game.app.graphicsDevice, root = new pc.Entity('CityYachts'); game.scene.root.addChild(root);
+  const gel = makeMaterial({ gloss: 0.8, clearCoat: true }); gel.diffuse = new pc.Color(0.72, 0.73, 0.75); gel.update(); const gl = makeMaterial({ gloss: 0.95, metal: 0.5 }), kinds = [1, 2, 3].map(t => this.yachtMesh(dev, t));
+  const put = (x, z, len, yaw, wid) => { const k = kinds[len > 42 ? 2 : len > 20 ? 1 : 0], e = new pc.Entity('yacht'); e.addComponent('render', { meshInstances: [new pc.MeshInstance(k[0], gel), new pc.MeshInstance(k[1], gl)], castShadows: true, layers: [pc.LAYERID_WORLD, this.layer.id] }); const ws = wid ? clamp(wid / (len * (len > 20 ? 0.196 : 0.28)), 0.75, 1.35) : 1; e.setLocalScale(len * ws, len, len); e.setLocalPosition(x, this.wy, z); e.setLocalEulerAngles(0, yaw * 180 / Math.PI, 0); root.addChild(e); return e; };
+  let i = 0; for (const b of this.boats) put(b.x, b.z, b.len, b.yaw + (++i % 2 ? Math.PI : 0), b.wid);
+  // a few under way, with foam behind them
+  const foam = canvasTex(game.app, 128, 512, (g, W, H) => { const r = mulberry32(5); g.clearRect(0, 0, W, H); for (let n = 0; n < 5200; n++) { const v = Math.pow(r(), 1.35), side = r() < 0.5 ? -1 : 1, edge = r() < 0.62, x = W / 2 + (edge ? side * (0.06 + v * 0.38) * W + (r() - 0.5) * W * 0.07 * (0.4 + v) : (r() - 0.5) * W * 0.2 * (1 - v * 0.5)), a = (1 - v) * (edge ? 0.5 : 0.34); g.fillStyle = 'rgba(255,255,255,' + a + ')'; g.beginPath(); g.arc(x, v * H, 0.8 + r() * 2.6, 0, 7); g.fill(); } }, false);
+  const wm = new pc.StandardMaterial(); wm.diffuse = new pc.Color(0.9, 0.93, 0.95); wm.opacityMap = foam; wm.opacityMapChannel = 'a'; wm.blendType = pc.BLEND_NORMAL; wm.depthWrite = false; wm.gloss = 0.2; wm.update();
+  this.movers = [[620, 330, 46, -2.2, 7], [470, 120, 18, 0.5, 11], [820, 60, 64, -1.1, 6], [360, 330, 12, 2.5, 13], [980, 420, 30, -1.9, 9]].map(([x, z, len, yaw, v]) => { const e = put(x, z, len, yaw), w = new pc.Entity('wake'), M = new pc.Mesh(dev), L = len * 4.2, B = len * 1.5; M.setPositions([-B / 2, 0.1, len * 0.3, B / 2, 0.1, len * 0.3, B / 2, 0.1, -L, -B / 2, 0.1, -L]); M.setNormals([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]); M.setUvs(0, [0, 0, 1, 0, 1, 1, 0, 1]); M.setIndices([0, 1, 2, 0, 2, 3]); M.update(pc.PRIMITIVE_TRIANGLES); w.addComponent('render', { meshInstances: [new pc.MeshInstance(M, wm)], castShadows: false }); w.setLocalEulerAngles(0, yaw * 180 / Math.PI, 0); root.addChild(w); wm.cull = pc.CULLFACE_NONE; return { e, w, x, z, yaw, v }; });
+},
+fly(game) { this.tour = this.tour ? null : { t: 0, arc: this.arc() }; const h = game.hud && game.hud.root; if (h) h.style.opacity = this.tour ? 0 : 1; this.quality(game, this.tour ? 'film' : 'play'); if (!this.tour) game.camInit = false; },
+assets: "https://raw.githubusercontent.com/1maxcole1-cmyk/f1-racer/main/textures/"
+};
+
 function g3dStart(app, td, root, theme) {
 const g = window.f1; if (g && g.settings && g.settings.real3d === false) return;
 const night = g && g.settings && (g.settings.tod === 'night' || (g.settings.tod === 'auto' && theme.time === 'night'));
-loadGoogle3D(app, td, root, { night, radius: 1400, onReady: (cr) => { g3dSwap(root, td); try { const hud = g && g.hud && g.hud.root; if (hud) { let el = document.getElementById('g3dAttr'); if (!el) { el = document.createElement('div'); el.id = 'g3dAttr'; el.style.cssText = 'position:absolute;right:.6em;bottom:.35em;font:600 10px Arial;color:#fff;text-shadow:0 1px 2px #000;opacity:.85;pointer-events:none'; hud.appendChild(el); } el.textContent = 'Google · 3D map data ' + (cr || 'Google') + ' · Cesium ion'; } } catch (e) { } } }).catch(e => { td.g3d = 'off: ' + e.message; });
+loadGoogle3D(app, td, root, { night, radius: 1400, onReady: (cr) => { g3dSwap(root, td); try { CITY.start(g); } catch (e) { console.warn('city look', e); } try { const hud = g && g.hud && g.hud.root; if (hud) { let el = document.getElementById('g3dAttr'); if (!el) { el = document.createElement('div'); el.id = 'g3dAttr'; el.style.cssText = 'position:absolute;right:.6em;bottom:.35em;font:600 10px Arial;color:#fff;text-shadow:0 1px 2px #000;opacity:.85;pointer-events:none'; hud.appendChild(el); } el.textContent = 'Google · 3D map data ' + (cr || 'Google') + ' · Cesium ion'; } } catch (e) { } } }).catch(e => { td.g3d = 'off: ' + e.message; });
 }
 
 
@@ -3451,6 +3653,7 @@ static scriptName = 'f1Game';
 
 initialize() {
 const app = this.app;
+app.on('prerender', () => { const d = this._cdt || 0; this._cdt = 0; CITY.frame(this, Math.min(d, 0.05)); }, this); this.on('destroy', () => app.off('prerender', null, this));
 window.f1 = this; // handy for debugging from the console
 this.settings = { mode: 'race', track: 'default', seed: 1, laps: 5, ai: 'Pro', tc: true, abs: true, line: false, autoGear: true, compound: 'M', grid: 6, quali: true, real3d: true, track: 'lakeside', units: 'kmh', volume: 80, ghostOn: true, steer: 'keys', mouseSens: 1, gfx: 'high', weather: 'auto', tod: 'auto', voice: false, champ: false, intro: true };
 try { const s = JSON.parse(localStorage.getItem('f1racer.settings') || 'null'); if (s) Object.assign(this.settings, s); } catch (e) { }
@@ -3527,6 +3730,7 @@ this.hud.showMenu();
 
 // ------------------------------------------------------------ track / session
 loadTrack(td) {
+CITY.stop(this);
 if (this.scene) this.scene.root.destroy();
 for (const a of (this.ai || [])) a.destroy();
 this.ai = [];
@@ -3580,7 +3784,7 @@ this.lightsT = 0; this.lightsOn = 0; this.lightsOutAt = 5 + 0.4 + Math.random() 
 const i = td.idx(td.straight.s + 3);
 this.placeCar(i, td.rlo[i], s.mode === 'tt' ? Math.min(40, td.vIdeal[i] * 0.8) : 0);
 }
-this.cars = [{ isPlayer: true, game: this }, ...this.ai];
+this.cars = [{ isPlayer: true, game: this }, ...this.ai]; if (CITY.on) CITY.paint(this);
 if (this.crew) this.crew.destroy(); this.crew = new PitCrew(this); this.pitPlan = { box: false, compound: this.compound === 'S' ? 'M' : this.compound === 'M' ? 'H' : 'M' }; this.autoPit = null; this.engineerT = 30; if (this.wetness) this.pitPlan.compound = 'I';
 this.vsc = null; this._vLap = null; this._vFin = false; this.champDone = false; this.rainAt = (s.weather === 'auto' && s.mode === 'race' && !this.wetness && Math.random() < CUR_THEME.rain * 0.6) ? 50 + Math.random() * 140 : null;
 this.ghost.enabled = false;
@@ -3637,6 +3841,7 @@ if (this.crashMenu) { if (k === 'backspace') this.crashChoice('flashback'); if (
 if (this.state === 'intro' && (k === 'enter' || k === ' ' || k === 'escape')) { this.introT = 99; return; }
 if (k === 'escape' || k === 'p') { this.togglePause(); return; }
 if (this.paused) return;
+if (k === 'f' && CITY.on) { CITY.fly(this); return; }
 if (k === 'c') { this.camMode = (this.camMode + 1) % this.camModes.length; this.camInit = false; this.hud.flash('CAMERA: ' + this.camModes[this.camMode].toUpperCase()); }
 if (k === ' ') this.tryDRS();
 if (k === 'q') { this.ersMode = (this.ersMode + 1) % 3; this.hud.flash('ERS: ' + this.ersModes[this.ersMode]); }
@@ -4062,6 +4267,7 @@ else this.hud.flash('DRS: not enabled (need < 1.0s gap at detection)');
 
 // ------------------------------------------------------------ main loop
 update(dt) {
+this._cdt = (this._cdt || 0) + dt;
 dt = Math.min(dt, 1 / 20);
 if (this.state === 'menu') { this.idleCamera(dt); this.hud.update(dt); return; }
 if (this.crashMenu) { this.readGamepad(); this.hud.update(1 / 60); return; }
